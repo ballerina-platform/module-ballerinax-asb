@@ -30,14 +30,15 @@ import io.ballerina.runtime.api.values.BObject;
 import io.ballerina.runtime.observability.ObserveUtils;
 import io.ballerina.runtime.observability.ObserverContext;
 
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
 import static io.ballerina.lib.asb.observability.AsbObservabilityConstants.NONE;
@@ -53,12 +54,16 @@ public final class AsbEventObserver {
     private static final String DEFAULT_LOCK_TOKEN = "00000000-0000-0000-0000-000000000000";
     private static final AsbEventObserver DISABLED = new AsbEventObserver(false, AsbObservabilityConstants.TYPE_CLIENT,
             null, null, null, null, 0);
-    // Expires lapsed locks of receivers that receive nothing more
-    private static final ScheduledExecutorService LOCK_EXPIRY = Executors.newSingleThreadScheduledExecutor(task -> {
+    // Expires lapsed locks; each observer keeps at most one sweep pending here
+    private static final ScheduledThreadPoolExecutor LOCK_EXPIRY = new ScheduledThreadPoolExecutor(1, task -> {
         Thread thread = new Thread(task, "asb-lock-expiry");
         thread.setDaemon(true);
         return thread;
     });
+
+    static {
+        LOCK_EXPIRY.setRemoveOnCancelPolicy(true);
+    }
 
     private enum LinkState { NEW, UP, DOWN, CLOSED }
 
@@ -75,11 +80,23 @@ public final class AsbEventObserver {
 
     // Lock token to lock deadline of each message received under a peek lock and not settled yet
     private final Map<String, Instant> unsettled = new ConcurrentHashMap<>();
-    // Guarded by unsettled, so a message received while the client closes is either drained or not tracked
+    private final Object trackingLock = new Object();
+    // Guarded by trackingLock, so a message received while the client closes is either drained or not tracked
     private boolean closed = false;
+    // The pending expiry sweep and when it runs, guarded by trackingLock
+    private ScheduledFuture<?> sweep;
+    private Instant sweepAt;
+    private final Clock clock;
 
     AsbEventObserver(boolean enabled, String type, String connectionString, String destination,
                      String destinationKind, String consumerGroup, long maxLockRenewalSeconds) {
+        this(enabled, type, connectionString, destination, destinationKind, consumerGroup, maxLockRenewalSeconds,
+                Clock.systemUTC());
+    }
+
+    AsbEventObserver(boolean enabled, String type, String connectionString, String destination,
+                     String destinationKind, String consumerGroup, long maxLockRenewalSeconds, Clock clock) {
+        this.clock = clock;
         this.enabled = enabled;
         this.type = type;
         String[] server = parseEndpoint(connectionString);
@@ -204,19 +221,18 @@ public final class AsbEventObserver {
                     1);
             return;
         }
-        expireLapsedLocks();
         track(message.getLockToken(), lockDeadline(message));
     }
 
     void track(String lockToken, Instant deadline) {
-        synchronized (unsettled) {
+        synchronized (trackingLock) {
             if (closed || unsettled.size() >= AsbObservabilityConstants.MAX_TRACKED_MESSAGES
                     || unsettled.put(lockToken, deadline) != null) {
                 return;
             }
             reportInflight(1);
+            scheduleSweep(deadline);
         }
-        scheduleExpiry(deadline);
     }
 
     /**
@@ -229,12 +245,9 @@ public final class AsbEventObserver {
         extend(message.getLockToken(), lockedUntil.toInstant());
     }
 
+    // A later deadline needs no new sweep: the pending one finds the lock still held and moves on
     void extend(String lockToken, Instant renewed) {
-        Instant deadline = unsettled.computeIfPresent(lockToken,
-                (token, current) -> renewed.isAfter(current) ? renewed : current);
-        if (deadline != null) {
-            scheduleExpiry(deadline);
-        }
+        unsettled.computeIfPresent(lockToken, (token, current) -> renewed.isAfter(current) ? renewed : current);
     }
 
     /**
@@ -283,8 +296,12 @@ public final class AsbEventObserver {
             return;
         }
         int released = 0;
-        synchronized (unsettled) {
+        synchronized (trackingLock) {
             closed = true;
+            if (sweep != null) {
+                sweep.cancel(false);
+                sweep = null;
+            }
             for (String lockToken : unsettled.keySet()) {
                 if (unsettled.remove(lockToken) != null) {
                     released++;
@@ -299,7 +316,7 @@ public final class AsbEventObserver {
     }
 
     void expireLapsedLocks() {
-        Instant now = Instant.now();
+        Instant now = clock.instant();
         int expired = 0;
         for (Map.Entry<String, Instant> entry : unsettled.entrySet()) {
             if (entry.getValue().isBefore(now) && unsettled.remove(entry.getKey(), entry.getValue())) {
@@ -312,12 +329,30 @@ public final class AsbEventObserver {
         reportInflight(-expired);
     }
 
-    private void scheduleExpiry(Instant deadline) {
+    // Called with trackingLock held. Only an earlier deadline replaces the pending sweep.
+    private void scheduleSweep(Instant deadline) {
+        if (closed || (sweep != null && !deadline.isBefore(sweepAt))) {
+            return;
+        }
         try {
-            long delayMillis = Math.max(0, Duration.between(Instant.now(), deadline).toMillis()) + 1;
-            LOCK_EXPIRY.schedule(this::expireLapsedLocks, delayMillis, TimeUnit.MILLISECONDS);
+            if (sweep != null) {
+                sweep.cancel(false);
+            }
+            long delayMillis = Math.max(0, Duration.between(clock.instant(), deadline).toMillis()) + 1;
+            sweep = LOCK_EXPIRY.schedule(this::runSweep, delayMillis, TimeUnit.MILLISECONDS);
+            sweepAt = deadline;
         } catch (Throwable t) {
-            // Expiry then falls back to the next received message
+            sweep = null;
+        }
+    }
+
+    private void runSweep() {
+        synchronized (trackingLock) {
+            sweep = null;
+        }
+        expireLapsedLocks();
+        synchronized (trackingLock) {
+            unsettled.values().stream().min(Instant::compareTo).ifPresent(this::scheduleSweep);
         }
     }
 
@@ -338,7 +373,7 @@ public final class AsbEventObserver {
 
     // The SDK renews a lock until maxAutoLockRenewDuration has passed, so the lock lapses at whichever is later
     private Instant lockDeadline(ServiceBusReceivedMessage message) {
-        Instant renewedUntil = Instant.now().plus(maxLockRenewal);
+        Instant renewedUntil = clock.instant().plus(maxLockRenewal);
         OffsetDateTime lockedUntil = message.getLockedUntil();
         if (lockedUntil == null) {
             return renewedUntil;

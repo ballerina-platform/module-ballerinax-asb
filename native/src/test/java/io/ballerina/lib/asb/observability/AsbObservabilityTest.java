@@ -26,7 +26,11 @@ import org.testng.Assert;
 import org.testng.annotations.Test;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -141,10 +145,13 @@ public class AsbObservabilityTest {
 
     @Test
     public void testLapsedLockExpiresWithoutAnotherDelivery() throws InterruptedException {
-        AsbEventObserver observer = receiver();
-        observer.track("lock-1", Instant.now().plusMillis(100));
+        TestClock clock = new TestClock();
+        AsbEventObserver observer = receiver(clock);
+        observer.track("lock-1", clock.instant().plusMillis(50));
+        // The clock has not moved, so a sweep that runs now finds the lock still held
         Assert.assertEquals(observer.inflight(), 1);
-        long waitUntil = System.currentTimeMillis() + 5000;
+        clock.advance(Duration.ofSeconds(1));
+        long waitUntil = System.currentTimeMillis() + 10000;
         while (observer.inflight() > 0 && System.currentTimeMillis() < waitUntil) {
             Thread.sleep(20);
         }
@@ -153,28 +160,59 @@ public class AsbObservabilityTest {
 
     @Test
     public void testRenewedLockIsNotExpiredAtItsEarlierDeadline() {
-        AsbEventObserver observer = receiver();
-        observer.track("lock-1", Instant.now().minusSeconds(1));
-        observer.extend("lock-1", Instant.now().plusSeconds(60));
+        TestClock clock = new TestClock();
+        AsbEventObserver observer = receiver(clock);
+        Instant start = clock.instant();
+        observer.track("lock-1", start.plusSeconds(600));
+        observer.extend("lock-1", start.plusSeconds(1200));
+        clock.advance(Duration.ofSeconds(900));
         observer.expireLapsedLocks();
         Assert.assertEquals(observer.inflight(), 1);
-        observer.extend("lock-1", Instant.now().minusSeconds(5));
+        observer.extend("lock-1", start.plusSeconds(700));
+        clock.advance(Duration.ofSeconds(200));
         observer.expireLapsedLocks();
         Assert.assertEquals(observer.inflight(), 1);
+        clock.advance(Duration.ofSeconds(200));
+        observer.expireLapsedLocks();
+        Assert.assertEquals(observer.inflight(), 0);
     }
 
     @Test
     public void testNothingIsTrackedAfterClose() {
-        AsbEventObserver observer = receiver();
-        observer.track("lock-1", Instant.now().plusSeconds(60));
+        TestClock clock = new TestClock();
+        AsbEventObserver observer = receiver(clock);
+        observer.track("lock-1", clock.instant().plusSeconds(600));
         observer.closed();
-        observer.track("lock-2", Instant.now().plusSeconds(60));
+        observer.track("lock-2", clock.instant().plusSeconds(600));
         Assert.assertEquals(observer.inflight(), 0);
     }
 
-    private static AsbEventObserver receiver() {
+    private static AsbEventObserver receiver(Clock clock) {
         return new AsbEventObserver(true, AsbObservabilityConstants.TYPE_CLIENT,
                 "Endpoint=sb://ns.servicebus.windows.net/", "orders", AsbObservabilityConstants.DESTINATION_KIND_QUEUE,
-                null, 0);
+                null, 0, clock);
+    }
+
+    private static final class TestClock extends Clock {
+        private volatile Instant now = Instant.parse("2026-01-01T00:00:00Z");
+
+        void advance(Duration duration) {
+            now = now.plus(duration);
+        }
+
+        @Override
+        public ZoneId getZone() {
+            return ZoneOffset.UTC;
+        }
+
+        @Override
+        public Clock withZone(ZoneId zone) {
+            return this;
+        }
+
+        @Override
+        public Instant instant() {
+            return now;
+        }
     }
 }
