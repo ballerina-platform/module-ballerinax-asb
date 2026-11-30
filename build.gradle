@@ -31,6 +31,9 @@ allprojects {
     version = project.version
 
     apply plugin: 'jacoco'
+    jacoco {
+        toolVersion = jacocoVersion
+    }
     apply plugin: 'maven-publish'
 
     repositories {
@@ -59,7 +62,17 @@ allprojects {
     }
 }
 
-task build {
+subprojects {
+    plugins.withId('java') {
+        java {
+            toolchain {
+                languageVersion = JavaLanguageVersion.of(25)
+            }
+        }
+    }
+}
+
+tasks.named('build') {
     dependsOn(":asb-native:build")
     dependsOn(":asb-ballerina:build")
 }

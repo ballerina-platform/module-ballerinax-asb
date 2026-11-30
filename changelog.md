@@ -13,9 +13,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Upgrade Azure Service Bus SDK to 7.17.7 and AMQP core to 2.9.12 to handle idle connection errors without Reactor dropped-error logs.
 
+- Upgrade Jackson to 2.18.11 and proton-j to 0.35.0 to address CVE-2026-89407, CVE-2026-89425, CVE-2026-91776, CVE-2026-91777 and CVE-2026-66274.
+
 ### Changed
 
 - [Improve ASB administrator client to return errors with specific details](https://github.com/ballerina-platform/ballerina-library/issues/8727)
+- Move to Ballerina Swan Lake Update 14 (2201.14.2) and Java 25
 
 ## [3.9.2] - 2026-05-12
 
