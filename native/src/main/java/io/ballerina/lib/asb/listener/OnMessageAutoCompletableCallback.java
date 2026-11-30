@@ -22,8 +22,11 @@ import com.azure.messaging.servicebus.ServiceBusReceivedMessage;
 import com.azure.messaging.servicebus.ServiceBusReceivedMessageContext;
 import io.ballerina.lib.asb.observability.AsbEventObserver;
 import io.ballerina.lib.asb.observability.AsbObservabilityConstants;
+import io.ballerina.lib.asb.observability.AsbTracingUtil;
 import io.ballerina.lib.asb.util.CallbackHandler;
 import io.ballerina.runtime.api.values.BError;
+import io.ballerina.runtime.observability.ObserverContext;
+import io.ballerina.runtime.observability.tracer.BSpan;
 
 import java.util.concurrent.Semaphore;
 
@@ -36,12 +39,14 @@ public class OnMessageAutoCompletableCallback implements CallbackHandler {
     private final Semaphore semaphore;
     private final ServiceBusReceivedMessageContext messageContext;
     private final AsbEventObserver observer;
+    private final ObserverContext handlerContext;
 
     public OnMessageAutoCompletableCallback(Semaphore semaphore, ServiceBusReceivedMessageContext messageContext,
-                                            AsbEventObserver observer) {
+                                            AsbEventObserver observer, ObserverContext handlerContext) {
         this.semaphore = semaphore;
         this.messageContext = messageContext;
         this.observer = observer;
+        this.handlerContext = handlerContext;
     }
 
     @Override
@@ -63,9 +68,10 @@ public class OnMessageAutoCompletableCallback implements CallbackHandler {
         System.exit(1);
     }
 
-    // The runtime does not see this call, so it is timed here
+    // The runtime does not see this call, so it is traced and timed here
     private void settle(boolean complete) {
         ServiceBusReceivedMessage message = messageContext.getMessage();
+        BSpan span = AsbTracingUtil.startAutoSettleSpan(handlerContext, observer, complete, message);
         long startNanos = System.nanoTime();
         RuntimeException error = null;
         try {
@@ -83,6 +89,7 @@ public class OnMessageAutoCompletableCallback implements CallbackHandler {
             if (error != null) {
                 observer.failed(error);
             }
+            AsbTracingUtil.finishSpan(span, error != null);
         }
     }
 }

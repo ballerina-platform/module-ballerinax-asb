@@ -27,6 +27,7 @@ import com.azure.messaging.servicebus.ServiceBusMessageBatch;
 import com.azure.messaging.servicebus.ServiceBusSenderClient;
 import com.azure.messaging.servicebus.models.CreateMessageBatchOptions;
 import io.ballerina.lib.asb.observability.AsbEventObserver;
+import io.ballerina.lib.asb.observability.AsbTracingUtil;
 import io.ballerina.lib.asb.util.ASBConstants;
 import io.ballerina.lib.asb.util.ASBErrorCreator;
 import io.ballerina.lib.asb.util.ASBUtils;
@@ -41,6 +42,7 @@ import io.ballerina.runtime.api.values.BError;
 import io.ballerina.runtime.api.values.BMap;
 import io.ballerina.runtime.api.values.BObject;
 import io.ballerina.runtime.api.values.BString;
+import io.ballerina.runtime.observability.ObserverContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -50,6 +52,7 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -108,11 +111,13 @@ public class MessageSender {
     public static Object send(Environment env, BObject senderClient, BMap<BString, Object> message) {
         ServiceBusSenderClient sender = getNativeSender(senderClient);
         AsbEventObserver observer = AsbEventObserver.of(senderClient);
-        observer.tagRuntimeCall(env);
+        ObserverContext observerContext = AsbTracingUtil.startCall(env, observer);
         return env.yieldAndRun(() -> {
             ServiceBusMessage messageToSend = null;
             try {
                 messageToSend = constructMessage(message);
+                AsbTracingUtil.injectTraceContext(observerContext, messageToSend);
+                AsbTracingUtil.tracePublish(observerContext, List.of(messageToSend));
                 sender.sendMessage(messageToSend);
                 observer.published(1, true, AsbEventObserver.sizeOf(messageToSend));
                 observer.linkState(true);
@@ -142,11 +147,13 @@ public class MessageSender {
                                   BMap<BString, Object> scheduleTime) {
         ServiceBusSenderClient sender = getNativeSender(senderClient);
         AsbEventObserver observer = AsbEventObserver.of(senderClient);
-        observer.tagRuntimeCall(env);
+        ObserverContext observerContext = AsbTracingUtil.startCall(env, observer);
         return env.yieldAndRun(() -> {
             ServiceBusMessage messageToSend = null;
             try {
                 messageToSend = constructMessage(message);
+                AsbTracingUtil.injectTraceContext(observerContext, messageToSend);
+                AsbTracingUtil.tracePublish(observerContext, List.of(messageToSend));
                 long sequenceNumber = sender.scheduleMessage(messageToSend, constructOffset(scheduleTime));
                 observer.published(1, true, AsbEventObserver.sizeOf(messageToSend));
                 observer.linkState(true);
@@ -173,7 +180,7 @@ public class MessageSender {
     public static Object cancel(Environment env, BObject senderClient, long sequenceNumber) {
         ServiceBusSenderClient sender = getNativeSender(senderClient);
         AsbEventObserver observer = AsbEventObserver.of(senderClient);
-        observer.tagRuntimeCall(env);
+        AsbTracingUtil.startCall(env, observer);
         return env.yieldAndRun(() -> {
             try {
                 sender.cancelScheduledMessage(sequenceNumber);
@@ -201,7 +208,7 @@ public class MessageSender {
     public static Object sendBatch(Environment env, BObject senderClient, BMap<BString, Object> messages) {
         ServiceBusSenderClient sender = getNativeSender(senderClient);
         AsbEventObserver observer = AsbEventObserver.of(senderClient);
-        observer.tagRuntimeCall(env);
+        ObserverContext observerContext = AsbTracingUtil.startCall(env, observer);
         return env.yieldAndRun(() -> {
             BatchProgress progress = new BatchProgress();
             try {
@@ -211,9 +218,11 @@ public class MessageSender {
                 for (int i = 0; i < messageArray.getLength(); i++) {
                     BMap<BString, Object> messageBMap = (BMap<BString, Object>) messageArray.get(i);
                     ServiceBusMessage asbMessage = constructMessage(messageBMap);
+                    AsbTracingUtil.injectTraceContext(observerContext, asbMessage);
                     messageBatch.add(asbMessage);
                 }
                 progress.constructed = messageBatch.size();
+                AsbTracingUtil.tracePublish(observerContext, messageBatch);
                 ServiceBusMessageBatch currentBatch = sender.createMessageBatch(new CreateMessageBatchOptions());
                 long currentBytes = 0;
                 for (ServiceBusMessage message : messageBatch) {
@@ -264,7 +273,7 @@ public class MessageSender {
     public static Object close(Environment env, BObject senderClient) {
         ServiceBusSenderClient sender = getNativeSender(senderClient);
         AsbEventObserver observer = AsbEventObserver.of(senderClient);
-        observer.tagRuntimeCall(env);
+        AsbTracingUtil.startCall(env, observer);
         return env.yieldAndRun(() -> {
             try {
                 sender.close();

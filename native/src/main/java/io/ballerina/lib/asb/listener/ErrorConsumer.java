@@ -23,6 +23,7 @@ import com.azure.messaging.servicebus.ServiceBusException;
 import com.azure.messaging.servicebus.ServiceBusFailureReason;
 import io.ballerina.lib.asb.observability.AsbEventObserver;
 import io.ballerina.lib.asb.observability.AsbObservabilityConstants;
+import io.ballerina.lib.asb.observability.AsbTracingUtil;
 import io.ballerina.lib.asb.util.CallbackHandler;
 import io.ballerina.lib.asb.util.ModuleUtils;
 import io.ballerina.runtime.api.creators.ErrorCreator;
@@ -65,8 +66,8 @@ public class ErrorConsumer implements Consumer<ServiceBusErrorContext> {
         }
         Object[] params = getMethodParams(bService.getOnErrorParams(), errorContext);
         CallbackHandler callback = OnErrorCallback.getInstance();
-        bService.invokeOnError(callback, params,
-                observer.createHandlerContext(AsbObservabilityConstants.HANDLER_ON_ERROR));
+        bService.invokeOnError(callback, params, AsbTracingUtil.createHandlerContext(observer, null,
+                AsbObservabilityConstants.HANDLER_ON_ERROR));
     }
 
     private Object[] getMethodParams(Parameter[] parameters, ServiceBusErrorContext errorContext) {

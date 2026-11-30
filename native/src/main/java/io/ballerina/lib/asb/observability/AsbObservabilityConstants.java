@@ -51,6 +51,7 @@ public final class AsbObservabilityConstants {
     // Destination tags
     static final String TAG_DESTINATION_TEMPLATE = "destination.template";
     static final String TAG_DESTINATION_KIND = "destination.kind";
+    static final String TAG_DESTINATION_NAME = "destination.name";
     static final String TAG_CONSUMER_GROUP = "consumer.group";
     static final String TAG_DESTINATION_PARTITION = "destination.partition";
 
@@ -64,6 +65,16 @@ public final class AsbObservabilityConstants {
     static final String TAG_LINK_KIND = "link.kind";
     static final String TAG_OPERATION_TYPE = "operation.type";
     static final String TAG_EVENT_BACKFILL = "event.backfill";
+
+    // Event-scoped tags, recorded on spans only
+    static final String TAG_EVENT_ID = "event.id";
+    static final String TAG_EVENT_CORRELATION_ID = "event.correlation_id";
+    static final String TAG_EVENT_SIZE = "event.size";
+    static final String TAG_EVENT_KEY = "event.key";
+    static final String TAG_EVENT_POSITION = "event.position";
+    static final String TAG_EVENT_CREATED = "event.created";
+    static final String TAG_EVENT_REDELIVERY_COUNT = "event.redelivery_count";
+    static final String TAG_EVENT_BATCH_SIZE = "event.batch_size";
 
     /** Value of a tag that does not apply, so every increment of a metric has the same keys. */
     public static final String NONE = "none";
@@ -100,6 +111,12 @@ public final class AsbObservabilityConstants {
     static final String LINK_CONNECTION = "connection";
     static final String OPERATION_SETTLE = "settle";
 
+    // Tracing
+    static final String OBJECT_LISTENER = "Listener";
+    static final String ACTION_COMPLETE = "complete";
+    static final String ACTION_ABANDON = "abandon";
+    static final String SERVICE_NAME = "asb";
+    static final int MAX_SPAN_LINKS = 128;
     static final int MAX_TRACKED_MESSAGES = 10000;
 
     static final String PORT_AMQPS = "5671";

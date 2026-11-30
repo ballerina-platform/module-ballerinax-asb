@@ -25,10 +25,16 @@ import com.azure.messaging.servicebus.ServiceBusException;
 import org.testng.Assert;
 import org.testng.annotations.Test;
 
+import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
+import java.util.Map;
+
 /**
  * Tests the parts of the Azure Service Bus observability that do not need a namespace.
  */
 public class AsbObservabilityTest {
+
+    private static final String TRACEPARENT = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01";
 
     @Test
     public void testEndpointOfNamespace() {
@@ -73,6 +79,38 @@ public class AsbObservabilityTest {
     public void testMissingEndpoint() {
         Assert.assertEquals(AsbEventObserver.parseEndpoint(null), new String[]{"none", "none"});
         Assert.assertEquals(AsbEventObserver.parseEndpoint("SharedAccessKey=key"), new String[]{"none", "none"});
+    }
+
+    @Test
+    public void testTraceHeadersNeedTraceparent() {
+        Map<String, Object> properties = new HashMap<>();
+        properties.put("tracestate", "vendor=value");
+        Assert.assertTrue(AsbTracingUtil.traceHeadersOf(properties).isEmpty());
+        Assert.assertTrue(AsbTracingUtil.traceHeadersOf(null).isEmpty());
+    }
+
+    @Test
+    public void testTraceHeadersAreRead() {
+        Map<String, Object> properties = new HashMap<>();
+        properties.put("traceparent", TRACEPARENT);
+        properties.put("tracestate", "vendor=value".getBytes(StandardCharsets.UTF_8));
+        properties.put("orderId", 42);
+        Map<String, String> traceHeaders = AsbTracingUtil.traceHeadersOf(properties);
+        Assert.assertEquals(traceHeaders.size(), 2);
+        Assert.assertEquals(traceHeaders.get("traceparent"), TRACEPARENT);
+        Assert.assertEquals(traceHeaders.get("tracestate"), "vendor=value");
+    }
+
+    @Test
+    public void testSameSpan() {
+        Map<String, String> context = Map.of("traceparent", TRACEPARENT);
+        Map<String, String> sameSpan = Map.of("traceparent",
+                "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-00");
+        Map<String, String> otherSpan = Map.of("traceparent",
+                "00-0af7651916cd43dd8448eb211c80319c-00f067aa0ba902b7-01");
+        Assert.assertTrue(AsbSpanLink.sameSpan(context, sameSpan));
+        Assert.assertFalse(AsbSpanLink.sameSpan(context, otherSpan));
+        Assert.assertFalse(AsbSpanLink.sameSpan(context, Map.of()));
     }
 
     @Test

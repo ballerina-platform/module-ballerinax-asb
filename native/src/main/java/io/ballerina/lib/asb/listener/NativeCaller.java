@@ -24,6 +24,7 @@ import com.azure.messaging.servicebus.models.DeadLetterOptions;
 import com.azure.messaging.servicebus.models.DeferOptions;
 import io.ballerina.lib.asb.observability.AsbEventObserver;
 import io.ballerina.lib.asb.observability.AsbObservabilityConstants;
+import io.ballerina.lib.asb.observability.AsbTracingUtil;
 import io.ballerina.lib.asb.util.ASBErrorCreator;
 import io.ballerina.lib.asb.util.ASBUtils;
 import io.ballerina.lib.asb.util.ModuleUtils;
@@ -33,6 +34,7 @@ import io.ballerina.runtime.api.utils.StringUtils;
 import io.ballerina.runtime.api.values.BMap;
 import io.ballerina.runtime.api.values.BObject;
 import io.ballerina.runtime.api.values.BString;
+import io.ballerina.runtime.observability.ObserverContext;
 
 import java.util.Map;
 import java.util.Objects;
@@ -53,10 +55,12 @@ public final class NativeCaller {
     private NativeCaller() {
     }
 
-    public static BObject createCaller(ServiceBusReceivedMessageContext messageContext, AsbEventObserver observer) {
+    public static BObject createCaller(ServiceBusReceivedMessageContext messageContext, AsbEventObserver observer,
+                                       ObserverContext handlerContext) {
         BObject bCaller = ValueCreator.createObjectValue(ModuleUtils.getModule(), CALLER);
         bCaller.addNativeData(NATIVE_MSG_CONTEXT, messageContext);
         observer.shareWith(bCaller);
+        AsbTracingUtil.rememberHandler(handlerContext, bCaller);
         return bCaller;
     }
 
@@ -89,7 +93,8 @@ public final class NativeCaller {
         }
         ServiceBusReceivedMessageContext context = (ServiceBusReceivedMessageContext) messageContext;
         AsbEventObserver observer = AsbEventObserver.of(bCaller);
-        observer.tagRuntimeCall(env);
+        ObserverContext observerContext = AsbTracingUtil.startCall(env, observer);
+        AsbTracingUtil.traceSettlement(observerContext, outcome, context.getMessage(), bCaller);
         try {
             settlement.accept(context);
             observer.settled(context.getMessage(), outcome, null);

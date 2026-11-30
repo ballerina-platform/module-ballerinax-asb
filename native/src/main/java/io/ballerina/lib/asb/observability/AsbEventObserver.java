@@ -129,6 +129,30 @@ public final class AsbEventObserver {
         object.addNativeData(NATIVE_DATA_KEY, observer);
     }
 
+    String getType() {
+        return type;
+    }
+
+    String getServerAddress() {
+        return serverAddress;
+    }
+
+    String getServerPort() {
+        return serverPort;
+    }
+
+    String getDestination() {
+        return destination;
+    }
+
+    String getDestinationKind() {
+        return destinationKind;
+    }
+
+    String getConsumerGroup() {
+        return consumerGroup;
+    }
+
     private boolean isListener() {
         return AsbObservabilityConstants.TYPE_LISTENER.equals(type);
     }
@@ -355,25 +379,6 @@ public final class AsbEventObserver {
         try {
             ObserverContext context = ObserveUtils.getObserverContextOfCurrentFrame(env);
             tagRuntimeContext(context);
-            return context;
-        } catch (Throwable t) {
-            return null;
-        }
-    }
-
-    /**
-     * Creates the observer context of a listener handler run, for the strand properties under
-     * {@code ObservabilityConstants.KEY_OBSERVER_CONTEXT}, so the runtime's own metrics of the run carry the
-     * standard tags.
-     */
-    public ObserverContext createHandlerContext(String handlerName) {
-        if (!ObserveUtils.isObservabilityEnabled()) {
-            return null;
-        }
-        try {
-            ObserverContext context = new ObserverContext();
-            tagRuntimeContext(context);
-            context.addTag(AsbObservabilityConstants.TAG_HANDLER_NAME, handlerName);
             return context;
         } catch (Throwable t) {
             return null;

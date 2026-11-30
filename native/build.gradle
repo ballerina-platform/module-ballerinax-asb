@@ -39,7 +39,9 @@ dependencies {
     implementation group: 'org.ballerinalang', name: 'value', version: "${ballerinaLangVersion}"
     implementation group: 'org.slf4j', name: 'slf4j-api', version: "${slf4jVersion}"
     implementation group: 'com.azure', name: 'azure-messaging-servicebus', version: "${asbVersion}"
+    compileOnly group: 'io.opentelemetry', name: 'opentelemetry-api', version: "${openTelemetryVersion}"
     testImplementation group: 'org.testng', name: 'testng', version: "${testngVersion}"
+    testImplementation group: 'io.opentelemetry', name: 'opentelemetry-api', version: "${openTelemetryVersion}"
 }
 
 tasks.withType(JavaCompile) {

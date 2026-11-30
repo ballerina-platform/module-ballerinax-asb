@@ -29,6 +29,7 @@ import com.azure.messaging.servicebus.models.DeadLetterOptions;
 import com.azure.messaging.servicebus.models.ServiceBusReceiveMode;
 import io.ballerina.lib.asb.observability.AsbEventObserver;
 import io.ballerina.lib.asb.observability.AsbObservabilityConstants;
+import io.ballerina.lib.asb.observability.AsbTracingUtil;
 import io.ballerina.lib.asb.util.ASBConstants;
 import io.ballerina.lib.asb.util.ASBErrorCreator;
 import io.ballerina.lib.asb.util.ASBUtils;
@@ -48,6 +49,7 @@ import io.ballerina.runtime.api.values.BMap;
 import io.ballerina.runtime.api.values.BObject;
 import io.ballerina.runtime.api.values.BString;
 import io.ballerina.runtime.api.values.BTypedesc;
+import io.ballerina.runtime.observability.ObserverContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -122,19 +124,21 @@ public class MessageReceiver {
                                  boolean deadLettered) {
         ServiceBusReceiverClient receiver = getNativeReceiver(receiverClient, deadLettered);
         AsbEventObserver observer = AsbEventObserver.of(receiverClient);
-        observer.tagRuntimeCall(env);
+        ObserverContext observerContext = AsbTracingUtil.startCall(env, observer);
         return env.yieldAndRun(() -> {
             try {
                 List<ServiceBusReceivedMessage> messages = receiver
                         .receiveMessages(1, Duration.ofSeconds((long) serverWaitTime))
                         .stream().toList();
-                received(observer, messages);
+                received(observer, observerContext, messages, false);
                 if (messages.isEmpty()) {
                     return null;
                 }
                 ServiceBusReceivedMessage message = messages.get(0);
                 RecordType expectedRecordType = ASBUtils.getRecordType(expectedType);
-                return constructExpectedMessageRecord(message, expectedRecordType);
+                BMap<BString, Object> messageRecord = constructExpectedMessageRecord(message, expectedRecordType);
+                AsbTracingUtil.rememberSpan(observerContext, messageRecord);
+                return messageRecord;
             } catch (BError e) {
                 return ASBErrorCreator.fromBError(e);
             } catch (ServiceBusException e) {
@@ -157,13 +161,13 @@ public class MessageReceiver {
                                         BTypedesc expectedType, boolean deadLettered) {
         ServiceBusReceiverClient receiver = getNativeReceiver(receiverClient, deadLettered);
         AsbEventObserver observer = AsbEventObserver.of(receiverClient);
-        observer.tagRuntimeCall(env);
+        ObserverContext observerContext = AsbTracingUtil.startCall(env, observer);
         return env.yieldAndRun(() -> {
             try {
                 List<ServiceBusReceivedMessage> messages = receiver
                         .receiveMessages(1, Duration.ofSeconds((long) serverWaitTime))
                         .stream().toList();
-                received(observer, messages);
+                received(observer, observerContext, messages, false);
                 if (messages.isEmpty()) {
                     return null;
                 }
@@ -207,7 +211,7 @@ public class MessageReceiver {
                                       Object serverWaitTime, boolean deadLettered) {
         ServiceBusReceiverClient receiver = getNativeReceiver(receiverClient, deadLettered);
         AsbEventObserver observer = AsbEventObserver.of(receiverClient);
-        observer.tagRuntimeCall(env);
+        ObserverContext observerContext = AsbTracingUtil.startCall(env, observer);
         return env.yieldAndRun(() -> {
             try {
                 IterableStream<ServiceBusReceivedMessage> receivedMessageStream;
@@ -218,10 +222,11 @@ public class MessageReceiver {
                             (int) maxMessageCount, Duration.ofSeconds((long) serverWaitTime));
                 }
                 List<ServiceBusReceivedMessage> receivedMessages = receivedMessageStream.stream().toList();
-                received(observer, receivedMessages);
+                received(observer, observerContext, receivedMessages, true);
                 List<BMap<BString, Object>> bMessages = receivedMessages.stream().map(msg -> {
                     BMap<BString, Object> bMsg = constructExpectedMessageRecord(msg, null);
                     bMsg.addNativeData(ASBConstants.NATIVE_MESSAGE, msg);
+                    AsbTracingUtil.rememberSpan(observerContext, bMsg);
                     return bMsg;
                 }).toList();
                 BMap<BString, Object> messageRecord = ValueCreator.createRecordValue(ModuleUtils.getModule(),
@@ -255,7 +260,7 @@ public class MessageReceiver {
         ServiceBusReceivedMessage nativeMessage = getNativeMessage(message);
         ServiceBusReceiverClient receiver = getNativeReceiver(
                 receiverClient, Objects.nonNull(nativeMessage.getDeadLetterReason()));
-        return settle(env, receiverClient, nativeMessage, AsbObservabilityConstants.OUTCOME_ACCEPTED,
+        return settle(env, receiverClient, message, nativeMessage, AsbObservabilityConstants.OUTCOME_ACCEPTED,
                 () -> receiver.complete(nativeMessage));
     }
 
@@ -269,7 +274,7 @@ public class MessageReceiver {
     public static Object abandon(Environment env, BObject receiverClient, BMap<BString, Object> message) {
         ServiceBusReceivedMessage nativeMessage = getNativeMessage(message);
         ServiceBusReceiverClient receiver = getNativeReceiver(receiverClient, false);
-        return settle(env, receiverClient, nativeMessage, AsbObservabilityConstants.OUTCOME_RELEASED,
+        return settle(env, receiverClient, message, nativeMessage, AsbObservabilityConstants.OUTCOME_RELEASED,
                 () -> receiver.abandon(nativeMessage));
     }
 
@@ -286,7 +291,7 @@ public class MessageReceiver {
                                     Object deadLetterReason, Object deadLetterErrorDescription) {
         ServiceBusReceivedMessage nativeMessage = getNativeMessage(message);
         ServiceBusReceiverClient receiver = getNativeReceiver(receiverClient, false);
-        return settle(env, receiverClient, nativeMessage, AsbObservabilityConstants.OUTCOME_REJECTED, () -> {
+        return settle(env, receiverClient, message, nativeMessage, AsbObservabilityConstants.OUTCOME_REJECTED, () -> {
             DeadLetterOptions options = new DeadLetterOptions()
                     .setDeadLetterErrorDescription(ASBUtils.convertString(deadLetterErrorDescription));
             options.setDeadLetterReason(ASBUtils.convertString(deadLetterReason));
@@ -304,14 +309,15 @@ public class MessageReceiver {
     public static Object defer(Environment env, BObject receiverClient, BMap<BString, Object> message) {
         ServiceBusReceivedMessage nativeMessage = getNativeMessage(message);
         ServiceBusReceiverClient receiver = getNativeReceiver(receiverClient, false);
-        return settle(env, receiverClient, nativeMessage, AsbObservabilityConstants.OUTCOME_MODIFIED,
+        return settle(env, receiverClient, message, nativeMessage, AsbObservabilityConstants.OUTCOME_MODIFIED,
                 () -> receiver.defer(nativeMessage));
     }
 
-    private static Object settle(Environment env, BObject receiverClient, ServiceBusReceivedMessage nativeMessage,
-                                 String outcome, Settlement settlement) {
+    private static Object settle(Environment env, BObject receiverClient, BMap<BString, Object> message,
+                                 ServiceBusReceivedMessage nativeMessage, String outcome, Settlement settlement) {
         AsbEventObserver observer = AsbEventObserver.of(receiverClient);
-        observer.tagRuntimeCall(env);
+        ObserverContext observerContext = AsbTracingUtil.startCall(env, observer);
+        AsbTracingUtil.traceSettlement(observerContext, outcome, nativeMessage, message);
         return env.yieldAndRun(() -> {
             try {
                 settlement.settle();
@@ -351,7 +357,7 @@ public class MessageReceiver {
     public static Object receiveDeferred(Environment env, BObject receiverClient, long sequenceNumber) {
         ServiceBusReceiverClient receiver = getNativeReceiver(receiverClient, false);
         AsbEventObserver observer = AsbEventObserver.of(receiverClient);
-        observer.tagRuntimeCall(env);
+        ObserverContext observerContext = AsbTracingUtil.startCall(env, observer);
         return env.yieldAndRun(() -> {
             try {
                 ServiceBusReceivedMessage message = receiver.receiveDeferredMessage(sequenceNumber);
@@ -359,8 +365,10 @@ public class MessageReceiver {
                     observer.linkState(true);
                     return null;
                 }
-                received(observer, List.of(message));
-                return constructExpectedMessageRecord(message, null);
+                received(observer, observerContext, List.of(message), false);
+                BMap<BString, Object> messageRecord = constructExpectedMessageRecord(message, null);
+                AsbTracingUtil.rememberSpan(observerContext, messageRecord);
+                return messageRecord;
             } catch (BError e) {
                 return ASBErrorCreator.fromBError(e);
             } catch (ServiceBusException e) {
@@ -384,7 +392,7 @@ public class MessageReceiver {
         ServiceBusReceivedMessage nativeMessage = getNativeMessage(message);
         ServiceBusReceiverClient receiver = getNativeReceiver(receiverClient, false);
         AsbEventObserver observer = AsbEventObserver.of(receiverClient);
-        observer.tagRuntimeCall(env);
+        AsbTracingUtil.startCall(env, observer);
         return env.yieldAndRun(() -> {
             try {
                 receiver.renewMessageLock(nativeMessage);
@@ -409,7 +417,7 @@ public class MessageReceiver {
     public static Object closeReceiver(Environment env, BObject receiverClient) {
         ServiceBusReceiverClient receiver = getNativeReceiver(receiverClient, false);
         AsbEventObserver observer = AsbEventObserver.of(receiverClient);
-        observer.tagRuntimeCall(env);
+        AsbTracingUtil.startCall(env, observer);
         return env.yieldAndRun(() -> {
             try {
                 receiver.close();
@@ -425,11 +433,13 @@ public class MessageReceiver {
         });
     }
 
-    private static void received(AsbEventObserver observer, List<ServiceBusReceivedMessage> messages) {
+    private static void received(AsbEventObserver observer, ObserverContext observerContext,
+                                 List<ServiceBusReceivedMessage> messages, boolean batch) {
         for (ServiceBusReceivedMessage message : messages) {
             observer.received(message);
         }
         observer.linkState(true);
+        AsbTracingUtil.traceReceive(observerContext, messages, batch);
     }
 
     /**

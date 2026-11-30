@@ -23,6 +23,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Emit the standard `event_*` metrics
+- Propagate the trace context through message application properties
+- Add the standard event-integration tags to Azure Service Bus spans
+- Link received and settled messages to the spans that published them
 
 ## [3.9.2] - 2026-05-12
 
