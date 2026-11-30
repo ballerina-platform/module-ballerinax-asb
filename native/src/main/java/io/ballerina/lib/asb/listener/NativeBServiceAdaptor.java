@@ -31,7 +31,10 @@ import io.ballerina.runtime.api.types.Type;
 import io.ballerina.runtime.api.utils.TypeUtils;
 import io.ballerina.runtime.api.values.BError;
 import io.ballerina.runtime.api.values.BObject;
+import io.ballerina.runtime.observability.ObservabilityConstants;
+import io.ballerina.runtime.observability.ObserverContext;
 
+import java.util.Map;
 import java.util.Optional;
 import java.util.stream.Stream;
 
@@ -98,11 +101,11 @@ public final class NativeBServiceAdaptor {
         return onMessage.getParameters();
     }
 
-    public void invokeOnMessage(CallbackHandler callback, Object[] params) {
+    public void invokeOnMessage(CallbackHandler callback, Object[] params, ObserverContext observerContext) {
         Thread.startVirtualThread(() -> {
             try {
                 Object result = bRuntime.callMethod(bServiceObj, ON_MESSAGE_METHOD,
-                        new StrandMetadata(isolated, ModuleUtils.getProperties(ON_MESSAGE_METHOD)), params);
+                        new StrandMetadata(isolated, properties(ON_MESSAGE_METHOD, observerContext)), params);
                 callback.notifySuccess(result);
             } catch (BError bError) {
                 callback.notifyFailure(bError);
@@ -110,18 +113,31 @@ public final class NativeBServiceAdaptor {
         });
     }
 
+    // The runtime starts the handler's span and times the handler from the observer context in the properties
+    private static Map<String, Object> properties(String method, ObserverContext observerContext) {
+        Map<String, Object> properties = ModuleUtils.getProperties(method);
+        if (observerContext != null) {
+            properties.put(ObservabilityConstants.KEY_OBSERVER_CONTEXT, observerContext);
+        }
+        return properties;
+    }
+
     public Parameter[] getOnErrorParams() {
         return onError.map(FunctionType::getParameters).orElse(new Parameter[]{});
     }
 
-    public void invokeOnError(CallbackHandler callback, Object[] params) {
+    public boolean hasOnError() {
+        return onError.isPresent();
+    }
+
+    public void invokeOnError(CallbackHandler callback, Object[] params, ObserverContext observerContext) {
         if (onError.isEmpty()) {
             return;
         }
         Thread.startVirtualThread(() -> {
             try {
                 Object result = bRuntime.callMethod(bServiceObj, ON_ERROR_METHOD,
-                        new StrandMetadata(isolated, ModuleUtils.getProperties(ON_ERROR_METHOD)), params);
+                        new StrandMetadata(isolated, properties(ON_ERROR_METHOD, observerContext)), params);
                 callback.notifySuccess(result);
             } catch (BError bError) {
                 callback.notifyFailure(bError);

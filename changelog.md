@@ -20,6 +20,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - [Improve ASB administrator client to return errors with specific details](https://github.com/ballerina-platform/ballerina-library/issues/8727)
 - Move to Ballerina Swan Lake Update 14 (2201.14.2) and Java 25
 
+### Added
+
+- Emit the standard `event_*` metrics
+
 ## [3.9.2] - 2026-05-12
 
 ### Fixed
