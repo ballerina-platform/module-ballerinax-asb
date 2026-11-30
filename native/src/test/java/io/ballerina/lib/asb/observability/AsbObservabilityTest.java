@@ -26,6 +26,7 @@ import org.testng.Assert;
 import org.testng.annotations.Test;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -136,5 +137,44 @@ public class AsbObservabilityTest {
         observer.received(null);
         observer.closed();
         Assert.assertEquals(observer.inflight(), 0);
+    }
+
+    @Test
+    public void testLapsedLockExpiresWithoutAnotherDelivery() throws InterruptedException {
+        AsbEventObserver observer = receiver();
+        observer.track("lock-1", Instant.now().plusMillis(100));
+        Assert.assertEquals(observer.inflight(), 1);
+        long waitUntil = System.currentTimeMillis() + 5000;
+        while (observer.inflight() > 0 && System.currentTimeMillis() < waitUntil) {
+            Thread.sleep(20);
+        }
+        Assert.assertEquals(observer.inflight(), 0);
+    }
+
+    @Test
+    public void testRenewedLockIsNotExpiredAtItsEarlierDeadline() {
+        AsbEventObserver observer = receiver();
+        observer.track("lock-1", Instant.now().minusSeconds(1));
+        observer.extend("lock-1", Instant.now().plusSeconds(60));
+        observer.expireLapsedLocks();
+        Assert.assertEquals(observer.inflight(), 1);
+        observer.extend("lock-1", Instant.now().minusSeconds(5));
+        observer.expireLapsedLocks();
+        Assert.assertEquals(observer.inflight(), 1);
+    }
+
+    @Test
+    public void testNothingIsTrackedAfterClose() {
+        AsbEventObserver observer = receiver();
+        observer.track("lock-1", Instant.now().plusSeconds(60));
+        observer.closed();
+        observer.track("lock-2", Instant.now().plusSeconds(60));
+        Assert.assertEquals(observer.inflight(), 0);
+    }
+
+    private static AsbEventObserver receiver() {
+        return new AsbEventObserver(true, AsbObservabilityConstants.TYPE_CLIENT,
+                "Endpoint=sb://ns.servicebus.windows.net/", "orders", AsbObservabilityConstants.DESTINATION_KIND_QUEUE,
+                null, 0);
     }
 }

@@ -252,6 +252,13 @@ public final class AsbTracingUtil {
                 putIfPresent(tags, AsbObservabilityConstants.TAG_EVENT_ID, message.getMessageId());
             }
             span.addTags(tags);
+            if (message != null) {
+                Map<String, String> publishContext = traceHeadersOf(message.getApplicationProperties());
+                if (!publishContext.isEmpty()
+                        && !AsbSpanLink.sameSpan(publishContext, parent.extractContextAsHttpHeaders())) {
+                    new AsbSpanLink(publishContext, linkAttributes(message)).addTo(span);
+                }
+            }
             return span;
         } catch (Throwable t) {
             log.debug("Failed to start the span of an Azure Service Bus settlement", t);

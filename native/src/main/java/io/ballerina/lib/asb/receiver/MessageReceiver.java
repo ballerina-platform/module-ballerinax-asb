@@ -395,7 +395,7 @@ public class MessageReceiver {
         AsbTracingUtil.startCall(env, observer);
         return env.yieldAndRun(() -> {
             try {
-                receiver.renewMessageLock(nativeMessage);
+                observer.lockRenewed(nativeMessage, receiver.renewMessageLock(nativeMessage));
                 observer.linkState(true);
                 return null;
             } catch (BError e) {
@@ -416,20 +416,35 @@ public class MessageReceiver {
      */
     public static Object closeReceiver(Environment env, BObject receiverClient) {
         ServiceBusReceiverClient receiver = getNativeReceiver(receiverClient, false);
+        Object deadLetterReceiver = receiverClient.getNativeData(ASBConstants.DEAD_LETTER_RECEIVER_CLIENT);
         AsbEventObserver observer = AsbEventObserver.of(receiverClient);
         AsbTracingUtil.startCall(env, observer);
         return env.yieldAndRun(() -> {
+            Exception failure = null;
+            // Both receivers share the observer, so it is closed only once neither holds locks any more
+            if (deadLetterReceiver instanceof ServiceBusReceiverClient deadLetterClient) {
+                try {
+                    deadLetterClient.close();
+                } catch (Exception e) {
+                    failure = e;
+                }
+            }
             try {
                 receiver.close();
+            } catch (Exception e) {
+                failure = failure == null ? e : failure;
+            }
+            if (failure == null) {
                 observer.closed();
                 return null;
-            } catch (BError e) {
-                return ASBErrorCreator.fromBError(e);
-            } catch (ServiceBusException e) {
-                return ASBErrorCreator.fromASBException(e);
-            } catch (Exception e) {
-                return ASBErrorCreator.fromUnhandledException(e);
             }
+            if (failure instanceof BError e) {
+                return ASBErrorCreator.fromBError(e);
+            }
+            if (failure instanceof ServiceBusException e) {
+                return ASBErrorCreator.fromASBException(e);
+            }
+            return ASBErrorCreator.fromUnhandledException(failure);
         });
     }
 

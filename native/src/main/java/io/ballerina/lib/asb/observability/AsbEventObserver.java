@@ -36,6 +36,9 @@ import java.time.OffsetDateTime;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 
 import static io.ballerina.lib.asb.observability.AsbObservabilityConstants.NONE;
 
@@ -50,6 +53,12 @@ public final class AsbEventObserver {
     private static final String DEFAULT_LOCK_TOKEN = "00000000-0000-0000-0000-000000000000";
     private static final AsbEventObserver DISABLED = new AsbEventObserver(false, AsbObservabilityConstants.TYPE_CLIENT,
             null, null, null, null, 0);
+    // Expires lapsed locks of receivers that receive nothing more
+    private static final ScheduledExecutorService LOCK_EXPIRY = Executors.newSingleThreadScheduledExecutor(task -> {
+        Thread thread = new Thread(task, "asb-lock-expiry");
+        thread.setDaemon(true);
+        return thread;
+    });
 
     private enum LinkState { NEW, UP, DOWN, CLOSED }
 
@@ -66,6 +75,8 @@ public final class AsbEventObserver {
 
     // Lock token to lock deadline of each message received under a peek lock and not settled yet
     private final Map<String, Instant> unsettled = new ConcurrentHashMap<>();
+    // Guarded by unsettled, so a message received while the client closes is either drained or not tracked
+    private boolean closed = false;
 
     AsbEventObserver(boolean enabled, String type, String connectionString, String destination,
                      String destinationKind, String consumerGroup, long maxLockRenewalSeconds) {
@@ -194,9 +205,35 @@ public final class AsbEventObserver {
             return;
         }
         expireLapsedLocks();
-        if (unsettled.size() < AsbObservabilityConstants.MAX_TRACKED_MESSAGES
-                && unsettled.put(message.getLockToken(), lockDeadline(message)) == null) {
+        track(message.getLockToken(), lockDeadline(message));
+    }
+
+    void track(String lockToken, Instant deadline) {
+        synchronized (unsettled) {
+            if (closed || unsettled.size() >= AsbObservabilityConstants.MAX_TRACKED_MESSAGES
+                    || unsettled.put(lockToken, deadline) != null) {
+                return;
+            }
             reportInflight(1);
+        }
+        scheduleExpiry(deadline);
+    }
+
+    /**
+     * Records a lock renewal the application made, so the lock is not counted as lost at its earlier deadline.
+     */
+    public void lockRenewed(ServiceBusReceivedMessage message, OffsetDateTime lockedUntil) {
+        if (!enabled || message == null || lockedUntil == null) {
+            return;
+        }
+        extend(message.getLockToken(), lockedUntil.toInstant());
+    }
+
+    void extend(String lockToken, Instant renewed) {
+        Instant deadline = unsettled.computeIfPresent(lockToken,
+                (token, current) -> renewed.isAfter(current) ? renewed : current);
+        if (deadline != null) {
+            scheduleExpiry(deadline);
         }
     }
 
@@ -246,9 +283,12 @@ public final class AsbEventObserver {
             return;
         }
         int released = 0;
-        for (String lockToken : unsettled.keySet()) {
-            if (unsettled.remove(lockToken) != null) {
-                released++;
+        synchronized (unsettled) {
+            closed = true;
+            for (String lockToken : unsettled.keySet()) {
+                if (unsettled.remove(lockToken) != null) {
+                    released++;
+                }
             }
         }
         AsbMetricsUtil.reportEventStage(eventContext(AsbObservabilityConstants.STAGE_SETTLED),
@@ -270,6 +310,15 @@ public final class AsbEventObserver {
                 AsbObservabilityConstants.STAGE_SETTLED, AsbObservabilityConstants.OUTCOME_RELEASED,
                 AsbObservabilityConstants.REASON_LOCK_LOST, handlerName(), expired);
         reportInflight(-expired);
+    }
+
+    private void scheduleExpiry(Instant deadline) {
+        try {
+            long delayMillis = Math.max(0, Duration.between(Instant.now(), deadline).toMillis()) + 1;
+            LOCK_EXPIRY.schedule(this::expireLapsedLocks, delayMillis, TimeUnit.MILLISECONDS);
+        } catch (Throwable t) {
+            // Expiry then falls back to the next received message
+        }
     }
 
     int inflight() {
