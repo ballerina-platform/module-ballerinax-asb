@@ -18,9 +18,15 @@
 
 package io.ballerina.lib.asb.listener;
 
+import com.azure.messaging.servicebus.ServiceBusReceivedMessage;
 import com.azure.messaging.servicebus.ServiceBusReceivedMessageContext;
+import io.ballerina.lib.asb.observability.AsbEventObserver;
+import io.ballerina.lib.asb.observability.AsbObservabilityConstants;
+import io.ballerina.lib.asb.observability.AsbTracingUtil;
 import io.ballerina.lib.asb.util.CallbackHandler;
 import io.ballerina.runtime.api.values.BError;
+import io.ballerina.runtime.observability.ObserverContext;
+import io.ballerina.runtime.observability.tracer.BSpan;
 
 import java.util.concurrent.Semaphore;
 
@@ -32,28 +38,58 @@ import java.util.concurrent.Semaphore;
 public class OnMessageAutoCompletableCallback implements CallbackHandler {
     private final Semaphore semaphore;
     private final ServiceBusReceivedMessageContext messageContext;
+    private final AsbEventObserver observer;
+    private final ObserverContext handlerContext;
 
-    public OnMessageAutoCompletableCallback(Semaphore semaphore, ServiceBusReceivedMessageContext messageContext) {
+    public OnMessageAutoCompletableCallback(Semaphore semaphore, ServiceBusReceivedMessageContext messageContext,
+                                            AsbEventObserver observer, ObserverContext handlerContext) {
         this.semaphore = semaphore;
         this.messageContext = messageContext;
+        this.observer = observer;
+        this.handlerContext = handlerContext;
     }
 
     @Override
     public void notifySuccess(Object o) {
         semaphore.release();
         if (o instanceof BError) {
-            messageContext.abandon();
+            settle(false);
             ((BError) o).printStackTrace();
             return;
         }
-        messageContext.complete();
+        settle(true);
     }
 
     @Override
     public void notifyFailure(BError bError) {
         semaphore.release();
-        messageContext.abandon();
+        settle(false);
         bError.printStackTrace();
         System.exit(1);
+    }
+
+    // The runtime does not see this call, so it is traced and timed here
+    private void settle(boolean complete) {
+        ServiceBusReceivedMessage message = messageContext.getMessage();
+        BSpan span = AsbTracingUtil.startAutoSettleSpan(handlerContext, observer, complete, message);
+        long startNanos = System.nanoTime();
+        RuntimeException error = null;
+        try {
+            if (complete) {
+                messageContext.complete();
+            } else {
+                messageContext.abandon();
+            }
+        } catch (RuntimeException e) {
+            error = e;
+            throw e;
+        } finally {
+            observer.autoSettled(message, complete ? AsbObservabilityConstants.OUTCOME_ACCEPTED
+                    : AsbObservabilityConstants.OUTCOME_RELEASED, startNanos, error);
+            if (error != null) {
+                observer.failed(error);
+            }
+            AsbTracingUtil.finishSpan(span, error != null);
+        }
     }
 }

@@ -21,6 +21,8 @@ package io.ballerina.lib.asb.listener;
 import com.azure.messaging.servicebus.ServiceBusClientBuilder;
 import com.azure.messaging.servicebus.ServiceBusProcessorClient;
 import com.azure.messaging.servicebus.models.ServiceBusReceiveMode;
+import io.ballerina.lib.asb.observability.AsbEventObserver;
+import io.ballerina.lib.asb.observability.AsbObservabilityConstants;
 import io.ballerina.lib.asb.util.ASBErrorCreator;
 import io.ballerina.runtime.api.Environment;
 import io.ballerina.runtime.api.values.BMap;
@@ -47,6 +49,7 @@ public final class NativeListener {
             ServiceBusProcessorClient nativeClient = constructNativeClient(bListener, listenerConfigs);
             bListener.addNativeData(NATIVE_CLIENT_CONFIGS, listenerConfigs);
             bListener.addNativeData(NATIVE_CLIENT, nativeClient);
+            attachObserver(bListener, listenerConfigs);
         } catch (Exception e) {
             return ASBErrorCreator.createError(
                     String.format("Error occurred while initializing the listener: %s", e.getMessage()), e);
@@ -82,6 +85,19 @@ public final class NativeListener {
         return clientBuilder.buildProcessorClient();
     }
 
+    private static void attachObserver(BObject bListener, ListenerConfiguration configs) {
+        long maxLockRenewal = ServiceBusReceiveMode.PEEK_LOCK.equals(configs.receiveMode())
+                ? configs.maxAutoLockRenewDuration() : 0;
+        if (configs.entityConfig() instanceof TopicConfig topicConfig) {
+            AsbEventObserver.attachToReceiver(bListener, AsbObservabilityConstants.TYPE_LISTENER,
+                    configs.connectionString(), null, topicConfig.topic(), topicConfig.subscription(),
+                    maxLockRenewal);
+        } else if (configs.entityConfig() instanceof QueueConfig queueConfig) {
+            AsbEventObserver.attachToReceiver(bListener, AsbObservabilityConstants.TYPE_LISTENER,
+                    configs.connectionString(), queueConfig.queue(), null, null, maxLockRenewal);
+        }
+    }
+
     public static Object attach(Environment env, BObject bListener, BObject bService, Object name) {
         Object svcObject = bListener.getNativeData(NATIVE_SVC_OBJ);
         if (Objects.nonNull(svcObject)) {
@@ -113,6 +129,8 @@ public final class NativeListener {
                 return ASBErrorCreator.createError("Could not find the native client used by the listener");
             }
             ((ServiceBusProcessorClient) nativeClient).start();
+            // The processor connects in the background; a connection failure reaches the error consumer
+            AsbEventObserver.of(bListener).linkState(((ServiceBusProcessorClient) nativeClient).isRunning());
         } catch (Exception e) {
             return ASBErrorCreator.createError(
                     String.format("Error occurred while starting the listener: %s", e.getMessage()), e);
@@ -144,6 +162,7 @@ public final class NativeListener {
             }
             ((ServiceBusProcessorClient) nativeClient).stop();
             ((ServiceBusProcessorClient) nativeClient).close();
+            AsbEventObserver.of(bListener).closed();
         } catch (Exception e) {
             return ASBErrorCreator.createError(
                     String.format("Error occurred while stopping the listener: %s", e.getMessage()), e);
