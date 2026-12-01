@@ -9,6 +9,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Upgrade Jackson to 2.18.11 and proton-j to 0.35.0 to address CVE-2026-89407, CVE-2026-89425, CVE-2026-91776, CVE-2026-91777 and CVE-2026-66274.
+
+### Changed
+
+- Move to Ballerina Swan Lake Update 14 (2201.14.2) and Java 25
+
+### Added
+
+- Emit the standard `event_*` metrics
+- Propagate the trace context through message application properties
+- Add the standard event-integration tags to Azure Service Bus spans
+- Link received and settled messages to the spans that published them
+
+## [3.10.2] - 2026-09-29
+
+### Fixed
+
 - Upgrade Jackson dependencies to 2.18.10 to address CVE-2026-68497, CVE-2026-19032, and CVE-2026-83557 in jackson-databind.
 
 - Upgrade Azure Service Bus SDK to 7.17.7 and AMQP core to 2.9.12 to handle idle connection errors without Reactor dropped-error logs.

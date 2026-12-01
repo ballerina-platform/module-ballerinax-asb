@@ -20,6 +20,9 @@ package io.ballerina.lib.asb.listener;
 
 import com.azure.messaging.servicebus.ServiceBusReceivedMessage;
 import com.azure.messaging.servicebus.ServiceBusReceivedMessageContext;
+import io.ballerina.lib.asb.observability.AsbEventObserver;
+import io.ballerina.lib.asb.observability.AsbObservabilityConstants;
+import io.ballerina.lib.asb.observability.AsbTracingUtil;
 import io.ballerina.lib.asb.receiver.MessageReceiver;
 import io.ballerina.lib.asb.util.ASBConstants;
 import io.ballerina.lib.asb.util.ASBErrorCreator;
@@ -34,6 +37,7 @@ import io.ballerina.runtime.api.utils.TypeUtils;
 import io.ballerina.runtime.api.values.BMap;
 import io.ballerina.runtime.api.values.BObject;
 import io.ballerina.runtime.api.values.BString;
+import io.ballerina.runtime.observability.ObserverContext;
 
 import java.util.Map;
 import java.util.concurrent.Semaphore;
@@ -66,26 +70,33 @@ public class MessageConsumer implements Consumer<ServiceBusReceivedMessageContex
                     String.format("Error occurred while acquiring the native lock: %s", e.getMessage()), e);
         }
         NativeBServiceAdaptor bService = NativeListener.getBallerinaSvc(this.bListener);
-        CallbackHandler callback = getBRuntimeCallback(messageContext);
-        Object[] params = getMethodParams(bService.getOnMessageParams(), messageContext);
-        bService.invokeOnMessage(callback, params);
+        AsbEventObserver observer = AsbEventObserver.of(this.bListener);
+        observer.received(messageContext.getMessage());
+        observer.linkState(true);
+        ObserverContext handlerContext = AsbTracingUtil.createHandlerContext(observer, messageContext.getMessage(),
+                AsbObservabilityConstants.HANDLER_ON_MESSAGE);
+        CallbackHandler callback = getBRuntimeCallback(messageContext, observer, handlerContext);
+        Object[] params = getMethodParams(bService.getOnMessageParams(), messageContext, observer, handlerContext);
+        bService.invokeOnMessage(callback, params, handlerContext);
     }
 
-    private CallbackHandler getBRuntimeCallback(ServiceBusReceivedMessageContext messageContext) {
+    private CallbackHandler getBRuntimeCallback(ServiceBusReceivedMessageContext messageContext,
+                                                AsbEventObserver observer, ObserverContext handlerContext) {
         if (isAutoCompleteEnabled) {
-            return new OnMessageAutoCompletableCallback(semaphore, messageContext);
+            return new OnMessageAutoCompletableCallback(semaphore, messageContext, observer, handlerContext);
         }
         return new OnMessageCallback(semaphore);
     }
 
-    private Object[] getMethodParams(Parameter[] parameters, ServiceBusReceivedMessageContext messageContext) {
+    private Object[] getMethodParams(Parameter[] parameters, ServiceBusReceivedMessageContext messageContext,
+                                     AsbEventObserver observer, ObserverContext handlerContext) {
         Object[] args = new Object[parameters.length];
         int idx = 0;
         for (Parameter param: parameters) {
             Type referredType = TypeUtils.getReferredType(param.type);
             switch (referredType.getTag()) {
                 case OBJECT_TYPE_TAG:
-                    args[idx++] = NativeCaller.createCaller(messageContext);
+                    args[idx++] = NativeCaller.createCaller(messageContext, observer, handlerContext);
                     break;
                 case RECORD_TYPE_TAG:
                     args[idx++] = constructBMessage(messageContext.getMessage());

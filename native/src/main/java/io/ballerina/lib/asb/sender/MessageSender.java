@@ -26,6 +26,8 @@ import com.azure.messaging.servicebus.ServiceBusMessage;
 import com.azure.messaging.servicebus.ServiceBusMessageBatch;
 import com.azure.messaging.servicebus.ServiceBusSenderClient;
 import com.azure.messaging.servicebus.models.CreateMessageBatchOptions;
+import io.ballerina.lib.asb.observability.AsbEventObserver;
+import io.ballerina.lib.asb.observability.AsbTracingUtil;
 import io.ballerina.lib.asb.util.ASBConstants;
 import io.ballerina.lib.asb.util.ASBErrorCreator;
 import io.ballerina.lib.asb.util.ASBUtils;
@@ -40,6 +42,7 @@ import io.ballerina.runtime.api.values.BError;
 import io.ballerina.runtime.api.values.BMap;
 import io.ballerina.runtime.api.values.BObject;
 import io.ballerina.runtime.api.values.BString;
+import io.ballerina.runtime.observability.ObserverContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -49,6 +52,7 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -87,6 +91,7 @@ public class MessageSender {
             }
             LOGGER.debug("ServiceBusSenderClient initialized");
             setClient(senderClient, senderClientBuilder.buildClient());
+            AsbEventObserver.attachToSender(senderClient, connectionString, entityType, topicOrQueueName);
             return null;
         } catch (BError e) {
             return ASBErrorCreator.fromBError(e);
@@ -105,16 +110,26 @@ public class MessageSender {
      */
     public static Object send(Environment env, BObject senderClient, BMap<BString, Object> message) {
         ServiceBusSenderClient sender = getNativeSender(senderClient);
+        AsbEventObserver observer = AsbEventObserver.of(senderClient);
+        ObserverContext observerContext = AsbTracingUtil.startCall(env, observer);
         return env.yieldAndRun(() -> {
+            ServiceBusMessage messageToSend = null;
             try {
-                ServiceBusMessage messageToSend = constructMessage(message);
+                messageToSend = constructMessage(message);
+                AsbTracingUtil.injectTraceContext(observerContext, messageToSend);
+                AsbTracingUtil.tracePublish(observerContext, List.of(messageToSend));
                 sender.sendMessage(messageToSend);
+                observer.published(1, true, AsbEventObserver.sizeOf(messageToSend));
+                observer.linkState(true);
                 return null;
             } catch (BError e) {
+                publishFailed(observer, messageToSend == null ? 0 : 1, e);
                 return ASBErrorCreator.fromBError(e);
             } catch (ServiceBusException e) {
+                publishFailed(observer, messageToSend == null ? 0 : 1, e);
                 return ASBErrorCreator.fromASBException(e);
             } catch (Exception e) {
+                publishFailed(observer, messageToSend == null ? 0 : 1, e);
                 return ASBErrorCreator.fromUnhandledException(e);
             }
         });
@@ -131,15 +146,26 @@ public class MessageSender {
     public static Object schedule(Environment env, BObject senderClient, BMap<BString, Object> message,
                                   BMap<BString, Object> scheduleTime) {
         ServiceBusSenderClient sender = getNativeSender(senderClient);
+        AsbEventObserver observer = AsbEventObserver.of(senderClient);
+        ObserverContext observerContext = AsbTracingUtil.startCall(env, observer);
         return env.yieldAndRun(() -> {
+            ServiceBusMessage messageToSend = null;
             try {
-                ServiceBusMessage messageToSend = constructMessage(message);
-                return sender.scheduleMessage(messageToSend, constructOffset(scheduleTime));
+                messageToSend = constructMessage(message);
+                AsbTracingUtil.injectTraceContext(observerContext, messageToSend);
+                AsbTracingUtil.tracePublish(observerContext, List.of(messageToSend));
+                long sequenceNumber = sender.scheduleMessage(messageToSend, constructOffset(scheduleTime));
+                observer.published(1, true, AsbEventObserver.sizeOf(messageToSend));
+                observer.linkState(true);
+                return sequenceNumber;
             } catch (BError e) {
+                publishFailed(observer, messageToSend == null ? 0 : 1, e);
                 return ASBErrorCreator.fromBError(e);
             } catch (ServiceBusException e) {
+                publishFailed(observer, messageToSend == null ? 0 : 1, e);
                 return ASBErrorCreator.fromASBException(e);
             } catch (Exception e) {
+                publishFailed(observer, messageToSend == null ? 0 : 1, e);
                 return ASBErrorCreator.fromUnhandledException(e);
             }
         });
@@ -153,13 +179,17 @@ public class MessageSender {
      */
     public static Object cancel(Environment env, BObject senderClient, long sequenceNumber) {
         ServiceBusSenderClient sender = getNativeSender(senderClient);
+        AsbEventObserver observer = AsbEventObserver.of(senderClient);
+        AsbTracingUtil.startCall(env, observer);
         return env.yieldAndRun(() -> {
             try {
                 sender.cancelScheduledMessage(sequenceNumber);
+                observer.linkState(true);
                 return null;
             } catch (BError e) {
                 return ASBErrorCreator.fromBError(e);
             } catch (ServiceBusException e) {
+                observer.failed(e);
                 return ASBErrorCreator.fromASBException(e);
             } catch (Exception e) {
                 return ASBErrorCreator.fromUnhandledException(e);
@@ -177,7 +207,10 @@ public class MessageSender {
      */
     public static Object sendBatch(Environment env, BObject senderClient, BMap<BString, Object> messages) {
         ServiceBusSenderClient sender = getNativeSender(senderClient);
+        AsbEventObserver observer = AsbEventObserver.of(senderClient);
+        ObserverContext observerContext = AsbTracingUtil.startCall(env, observer);
         return env.yieldAndRun(() -> {
+            BatchProgress progress = new BatchProgress();
             try {
                 Map<String, Object> messagesMap = ASBUtils.toObjectMap(messages);
                 BArray messageArray = (BArray) messagesMap.get("messages");
@@ -185,19 +218,28 @@ public class MessageSender {
                 for (int i = 0; i < messageArray.getLength(); i++) {
                     BMap<BString, Object> messageBMap = (BMap<BString, Object>) messageArray.get(i);
                     ServiceBusMessage asbMessage = constructMessage(messageBMap);
+                    AsbTracingUtil.injectTraceContext(observerContext, asbMessage);
                     messageBatch.add(asbMessage);
                 }
+                progress.constructed = messageBatch.size();
+                AsbTracingUtil.tracePublish(observerContext, messageBatch);
                 ServiceBusMessageBatch currentBatch = sender.createMessageBatch(new CreateMessageBatchOptions());
+                long currentBytes = 0;
                 for (ServiceBusMessage message : messageBatch) {
                     if (currentBatch.tryAddMessage(message)) {
+                        currentBytes += AsbEventObserver.sizeOf(message);
                         continue;
                     }
                     // The batch is full, so we create a new batch and send the batch.
                     sender.sendMessages(currentBatch);
+                    progress.sent(currentBatch.getCount(), currentBytes);
                     currentBatch = sender.createMessageBatch();
+                    currentBytes = 0;
 
                     // Add that message that we couldn't before.
-                    if (!currentBatch.tryAddMessage(message)) {
+                    if (currentBatch.tryAddMessage(message)) {
+                        currentBytes += AsbEventObserver.sizeOf(message);
+                    } else {
                         if (LOGGER.isDebugEnabled()) {
                             LOGGER.debug("Message is too large for an empty batch. Skipping. Max size: "
                                     + currentBatch.getMaxSizeInBytes() + ". Message: " +
@@ -206,12 +248,18 @@ public class MessageSender {
                     }
                 }
                 sender.sendMessages(currentBatch);
+                progress.sent(currentBatch.getCount(), currentBytes);
+                // A message too large for an empty batch is skipped, so it counts as a failed publish
+                progress.report(observer, null);
                 return null;
             } catch (BError e) {
+                progress.report(observer, e);
                 return ASBErrorCreator.fromBError(e);
             } catch (ServiceBusException e) {
+                progress.report(observer, e);
                 return ASBErrorCreator.fromASBException(e);
             } catch (Exception e) {
+                progress.report(observer, e);
                 return ASBErrorCreator.fromUnhandledException(e);
             }
         });
@@ -224,9 +272,12 @@ public class MessageSender {
      */
     public static Object close(Environment env, BObject senderClient) {
         ServiceBusSenderClient sender = getNativeSender(senderClient);
+        AsbEventObserver observer = AsbEventObserver.of(senderClient);
+        AsbTracingUtil.startCall(env, observer);
         return env.yieldAndRun(() -> {
             try {
                 sender.close();
+                observer.closed();
                 return null;
             } catch (BError e) {
                 return ASBErrorCreator.fromBError(e);
@@ -236,6 +287,33 @@ public class MessageSender {
                 return ASBErrorCreator.fromUnhandledException(e);
             }
         });
+    }
+
+    private static void publishFailed(AsbEventObserver observer, int count, Throwable error) {
+        observer.published(count, false, 0);
+        observer.failed(error);
+    }
+
+    // Messages constructed and accepted by a sendBatch; the rest count as failed publishes
+    private static final class BatchProgress {
+        private int constructed;
+        private int sent;
+        private long sentBytes;
+
+        private void sent(int count, long bytes) {
+            sent += count;
+            sentBytes += bytes;
+        }
+
+        private void report(AsbEventObserver observer, Throwable error) {
+            observer.published(sent, true, sentBytes);
+            observer.published(constructed - sent, false, 0);
+            if (error == null) {
+                observer.linkState(true);
+            } else {
+                observer.failed(error);
+            }
+        }
     }
 
     private static ServiceBusMessage constructMessage(BMap<BString, Object> message) {

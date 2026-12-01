@@ -22,17 +22,23 @@ import com.azure.messaging.servicebus.ServiceBusReceivedMessageContext;
 import com.azure.messaging.servicebus.models.AbandonOptions;
 import com.azure.messaging.servicebus.models.DeadLetterOptions;
 import com.azure.messaging.servicebus.models.DeferOptions;
+import io.ballerina.lib.asb.observability.AsbEventObserver;
+import io.ballerina.lib.asb.observability.AsbObservabilityConstants;
+import io.ballerina.lib.asb.observability.AsbTracingUtil;
 import io.ballerina.lib.asb.util.ASBErrorCreator;
 import io.ballerina.lib.asb.util.ASBUtils;
 import io.ballerina.lib.asb.util.ModuleUtils;
+import io.ballerina.runtime.api.Environment;
 import io.ballerina.runtime.api.creators.ValueCreator;
 import io.ballerina.runtime.api.utils.StringUtils;
 import io.ballerina.runtime.api.values.BMap;
 import io.ballerina.runtime.api.values.BObject;
 import io.ballerina.runtime.api.values.BString;
+import io.ballerina.runtime.observability.ObserverContext;
 
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.Consumer;
 
 /**
  * {@code NativeCaller} provides the utility methods for the Ballerina ASB caller implementation.
@@ -49,51 +55,53 @@ public final class NativeCaller {
     private NativeCaller() {
     }
 
-    public static BObject createCaller(ServiceBusReceivedMessageContext messageContext) {
+    public static BObject createCaller(ServiceBusReceivedMessageContext messageContext, AsbEventObserver observer,
+                                       ObserverContext handlerContext) {
         BObject bCaller = ValueCreator.createObjectValue(ModuleUtils.getModule(), CALLER);
         bCaller.addNativeData(NATIVE_MSG_CONTEXT, messageContext);
+        observer.shareWith(bCaller);
+        AsbTracingUtil.rememberHandler(handlerContext, bCaller);
         return bCaller;
     }
 
-    public static Object complete(BObject bCaller) {
-        Object messageContext = bCaller.getNativeData(NATIVE_MSG_CONTEXT);
-        try {
-            if (Objects.nonNull(messageContext)) {
-                ((ServiceBusReceivedMessageContext) messageContext).complete();
-            }
-        } catch (Exception e) {
-            return ASBErrorCreator.createError(
-                    String.format("Error occurred while marking the message as complete: %s", e.getMessage()), e);
-        }
-        return null;
+    public static Object complete(Environment env, BObject bCaller) {
+        return settle(env, bCaller, AsbObservabilityConstants.OUTCOME_ACCEPTED,
+                "Error occurred while marking the message as complete: %s",
+                ServiceBusReceivedMessageContext::complete);
     }
 
-    public static Object abandon(BObject bCaller, BMap<BString, Object> propertiesToModify) {
-        Object messageContext = bCaller.getNativeData(NATIVE_MSG_CONTEXT);
-        try {
-            if (Objects.nonNull(messageContext)) {
-                Map<String, Object> applicationProperties = ASBUtils.toMap(propertiesToModify);
-                AbandonOptions abandonOpt = new AbandonOptions().setPropertiesToModify(applicationProperties);
-                ((ServiceBusReceivedMessageContext) messageContext).abandon(abandonOpt);
-            }
-        } catch (Exception e) {
-            return ASBErrorCreator.createError(
-                    String.format("Error occurred while marking the message as abandon: %s", e.getMessage()), e);
-        }
-        return null;
+    public static Object abandon(Environment env, BObject bCaller, BMap<BString, Object> propertiesToModify) {
+        return settle(env, bCaller, AsbObservabilityConstants.OUTCOME_RELEASED,
+                "Error occurred while marking the message as abandon: %s", messageContext -> {
+                    Map<String, Object> applicationProperties = ASBUtils.toMap(propertiesToModify);
+                    AbandonOptions abandonOpt = new AbandonOptions().setPropertiesToModify(applicationProperties);
+                    messageContext.abandon(abandonOpt);
+                });
     }
 
-    public static Object deadLetter(BObject bCaller, BMap<BString, Object> options) {
+    public static Object deadLetter(Environment env, BObject bCaller, BMap<BString, Object> options) {
+        return settle(env, bCaller, AsbObservabilityConstants.OUTCOME_REJECTED,
+                "Error occurred while moving the message to dead-letter queue: %s",
+                messageContext -> messageContext.deadLetter(getDeadLetterOptions(options)));
+    }
+
+    private static Object settle(Environment env, BObject bCaller, String outcome, String errorTemplate,
+                                 Consumer<ServiceBusReceivedMessageContext> settlement) {
         Object messageContext = bCaller.getNativeData(NATIVE_MSG_CONTEXT);
+        if (Objects.isNull(messageContext)) {
+            return null;
+        }
+        ServiceBusReceivedMessageContext context = (ServiceBusReceivedMessageContext) messageContext;
+        AsbEventObserver observer = AsbEventObserver.of(bCaller);
+        ObserverContext observerContext = AsbTracingUtil.startCall(env, observer);
+        AsbTracingUtil.traceSettlement(observerContext, outcome, context.getMessage(), bCaller);
         try {
-            if (Objects.nonNull(messageContext)) {
-                DeadLetterOptions deadLetterOpt = getDeadLetterOptions(options);
-                ((ServiceBusReceivedMessageContext) messageContext).deadLetter(deadLetterOpt);
-            }
+            settlement.accept(context);
+            observer.settled(context.getMessage(), outcome, null);
         } catch (Exception e) {
-            return ASBErrorCreator.createError(
-                    String.format("Error occurred while moving the message to dead-letter queue: %s",
-                            e.getMessage()), e);
+            observer.settled(context.getMessage(), outcome, e);
+            observer.failed(e);
+            return ASBErrorCreator.createError(String.format(errorTemplate, e.getMessage()), e);
         }
         return null;
     }
@@ -117,18 +125,12 @@ public final class NativeCaller {
         return deadLetterOpt;
     }
 
-    public static Object defer(BObject bCaller, BMap<BString, Object> propertiesToModify) {
-        Object messageContext = bCaller.getNativeData(NATIVE_MSG_CONTEXT);
-        try {
-            if (Objects.nonNull(messageContext)) {
-                Map<String, Object> applicationProperties = ASBUtils.toMap(propertiesToModify);
-                DeferOptions deferOpt = new DeferOptions().setPropertiesToModify(applicationProperties);
-                ((ServiceBusReceivedMessageContext) messageContext).defer(deferOpt);
-            }
-        } catch (Exception e) {
-            return ASBErrorCreator.createError(
-                    String.format("Error occurred while marking the message as deferred: %s", e.getMessage()), e);
-        }
-        return null;
+    public static Object defer(Environment env, BObject bCaller, BMap<BString, Object> propertiesToModify) {
+        return settle(env, bCaller, AsbObservabilityConstants.OUTCOME_MODIFIED,
+                "Error occurred while marking the message as deferred: %s", messageContext -> {
+                    Map<String, Object> applicationProperties = ASBUtils.toMap(propertiesToModify);
+                    DeferOptions deferOpt = new DeferOptions().setPropertiesToModify(applicationProperties);
+                    messageContext.defer(deferOpt);
+                });
     }
 }

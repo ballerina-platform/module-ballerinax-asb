@@ -24,4 +24,6 @@ module org.ballerinax.asb {
     requires com.azure.messaging.servicebus;
     requires org.slf4j;
     requires java.logging;
+    // Provided by the Ballerina runtime, which bundles the OpenTelemetry API
+    requires static io.opentelemetry.api;
 }
