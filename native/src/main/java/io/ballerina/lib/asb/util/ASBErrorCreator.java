@@ -47,14 +47,13 @@ public class ASBErrorCreator {
         for (Throwable t = e; t != null; t = t.getCause()) {
             chain.append(t.getClass().getName()).append(": ").append(t.getMessage()).append(" <- ");
         }
-        System.out.println("DIAG-JAVA unhandled exception chain: " + chain);
         // The Azure SDK can wrap the real ServiceBusException (e.g. entity not found) in a generic runtime
         // exception once the receiver terminates. Surface the underlying ASB error when there is one.
         ServiceBusException asbException = findServiceBusException(e);
         if (asbException != null) {
             return fromASBException(asbException);
         }
-        return fromJavaException(UNHANDLED_ERROR_PREFIX + e.getMessage(), e);
+        return fromJavaException(UNHANDLED_ERROR_PREFIX + e.getMessage() + " [TEMP-DIAG chain: " + chain + "]", e);
     }
 
     private static ServiceBusException findServiceBusException(Throwable throwable) {
