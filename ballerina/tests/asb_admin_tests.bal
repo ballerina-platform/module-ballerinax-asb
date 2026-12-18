@@ -902,6 +902,11 @@ function testUpdateSubscription() returns error? {
     log:printInfo("Initializing Asb admin client.");
     Administrator adminClient = check new (connectionString);
     SubscriptionProperties? subscriptionProp = check adminClient->updateSubscription(testTopic1, testSubscription1, updateSubConfig);
+    // DIAGNOSTIC-START
+    log:printInfo("DIAG update returned: " + subscriptionProp.toString());
+    SubscriptionProperties? diagRefetched = check adminClient->getSubscription(testTopic1, testSubscription1);
+    log:printInfo("DIAG refetched after update: " + diagRefetched.toString());
+    // DIAGNOSTIC-END
     if subscriptionProp is SubscriptionProperties {
         test:assertEquals(subscriptionProp.subscriptionName, testSubscription1, msg = "Subscription creation failed. wrong name");
         test:assertEquals(subscriptionProp.topicName, testTopic1, msg = "Subscription creation failed. wrong topic");
