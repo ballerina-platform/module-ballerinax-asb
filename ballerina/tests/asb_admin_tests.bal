@@ -17,21 +17,33 @@
 import ballerina/log;
 import ballerina/os;
 import ballerina/test;
+import ballerina/time;
 
 // Connection Configurations
 configurable string connectionString = os:getEnv("CONNECTION_STRING");
-configurable string testTopic1 = "topic1";
-configurable string testTopic2 = "topic2";
+
+// The test entities live in a namespace shared by all CI runs. Every run appends its own suffix to the entity
+// names, so that a run never collides with entities left behind by an earlier or a concurrent run.
+final string runSuffix = createRunSuffix();
+
+function createRunSuffix() returns string {
+    time:Utc now = time:utcNow();
+    int micros = <int>(now[1] * 1000000d);
+    return string `${now[0]}-${micros}`;
+}
+
+configurable string testTopic1 = "topic1-" + runSuffix;
+configurable string testTopic2 = "topic2-" + runSuffix;
 configurable string testSubscription1 = "subscription1";
 configurable string testSubscription2 = "subscription2";
 configurable string testRule1 = "rule1";
-configurable string testQueue1 = "queue1";
-configurable string testQueue2 = "queue2";
+configurable string testQueue1 = "queue1-" + runSuffix;
+configurable string testQueue2 = "queue2-" + runSuffix;
 configurable string testRule2 = "rule2";
-configurable string testTopic4 = "topic4";
+configurable string testTopic4 = "topic4-" + runSuffix;
 configurable string testSubscription4 = "subscription4";
 configurable string testRule4 = "rule4";
-configurable string testQueue4 = "queue4";
+configurable string testQueue4 = "queue4-" + runSuffix;
 string subscriptionPath1 = testSubscription1;
 string userMetaData = "Test User Meta Data";
 
@@ -1124,5 +1136,33 @@ function testDeleteTopic() returns error? {
     result = check adminClient->deleteTopic(testTopic2);
     if result is Error {
         test:assertFail("Topic deletion failed.");
+    }
+}
+
+// Removes the entities of this run even when a test in the dependency chain failed before its own delete test ran.
+// Deleting a topic also removes its subscriptions and rules, so the topics go first (queues may be forward targets).
+@test:AfterSuite {
+    alwaysRun: true
+}
+function cleanUpTestEntities() returns error? {
+    log:printInfo("[[cleanUpTestEntities]]");
+    Administrator adminClient = check new (connectionString);
+    foreach string topicName in [testTopic1, testTopic2, testTopic3, testTopic4] {
+        boolean|Error? exists = adminClient->topicExists(topicName);
+        if exists is true {
+            Error? result = adminClient->deleteTopic(topicName);
+            if result is Error {
+                log:printWarn("Failed to clean up topic " + topicName, 'error = result);
+            }
+        }
+    }
+    foreach string queueName in [testQueue1, testQueue2, testQueue3, testQueue4] {
+        boolean|Error? exists = adminClient->queueExists(queueName);
+        if exists is true {
+            Error? result = adminClient->deleteQueue(queueName);
+            if result is Error {
+                log:printWarn("Failed to clean up queue " + queueName, 'error = result);
+            }
+        }
     }
 }

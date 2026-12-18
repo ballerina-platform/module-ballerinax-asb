@@ -17,12 +17,12 @@
 import ballerina/log;
 import ballerina/test;
 
-string testTopic3 = "topic3";
+string testTopic3 = "topic3-" + runSuffix;
 string nonExistingName = "nonExistingTopicName";
 string invalidName = "#TEST";
 string testSubscription3 = "subscription3";
 string testRule3 = "rule3";
-string testQueue3 = "queue3";
+string testQueue3 = "queue3-" + runSuffix;
 string duplicateTopicQueueErrorPrefix = string `Error occurred while processing request: SubCode=40900. Conflict. You're requesting an operation that isn't allowed in the resource's current state. To know more visit https://aka.ms/sbResourceMgrExceptions.`;
 string duplicateSubscriptionErrorPrefix = string `Error occurred while processing request: The messaging entity`;
 string duplicateRuleErrorPrefix = string `Error occurred while processing request: The messaging entity`;
