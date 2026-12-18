@@ -339,9 +339,14 @@ public class Administrator {
             try {
                 SubscriptionProperties subscriptionProps = clientEp.getSubscription(topicName.toString(),
                         subscriptionName.toString());
-                SubscriptionProperties updatedSubscriptionProps = clientEp.updateSubscription(
-                        ASBUtils.getUpdatedSubscriptionPropertiesFromBObject(
-                                subscriptionProperties, subscriptionProps));
+                // TEMP-DIAG
+                System.out.println("DIAG-JAVA update config keys=" + subscriptionProperties.getKeys()
+                        + " ttl before=" + subscriptionProps.getDefaultMessageTimeToLive());
+                SubscriptionProperties toUpdate = ASBUtils.getUpdatedSubscriptionPropertiesFromBObject(
+                        subscriptionProperties, subscriptionProps);
+                System.out.println("DIAG-JAVA ttl being sent=" + toUpdate.getDefaultMessageTimeToLive());
+                SubscriptionProperties updatedSubscriptionProps = clientEp.updateSubscription(toUpdate);
+                System.out.println("DIAG-JAVA ttl returned=" + updatedSubscriptionProps.getDefaultMessageTimeToLive());
                 return constructSubscriptionCreatedRecord(updatedSubscriptionProps);
             } catch (BError e) {
                 return ErrorCreator.fromBError(e);
