@@ -212,6 +212,15 @@ function testReceiveMessagePayloadFromDeadLetterQueueOperation() returns error? 
             string receivedContent = check string:fromBytes(bytePayload);
             test:assertEquals(receivedContent, stringContent, msg = "Sent & received payload are not equal.");
         } else {
+            // DIAGNOSTIC-START
+            if bytePayload is error {
+                error? diagCause = bytePayload.cause();
+                log:printInfo("DIAG DLQ error message: " + bytePayload.message() + " detail: " + bytePayload.detail().toString()
+                    + " cause: " + (diagCause is error ? diagCause.message() : "none"));
+            } else {
+                log:printInfo("DIAG DLQ receivePayload returned nil");
+            }
+            // DIAGNOSTIC-END
             test:assertFail("Receiving message via Asb receiver connection failed.");
         }
     } else if messageReceived is () {

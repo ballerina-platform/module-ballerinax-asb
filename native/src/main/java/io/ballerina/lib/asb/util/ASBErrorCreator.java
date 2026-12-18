@@ -42,7 +42,28 @@ public class ASBErrorCreator {
                 ErrorCreator.createError(e.fillInStackTrace()));
     }
     public static BError fromUnhandledException(Exception e) {
-        return fromJavaException(UNHANDLED_ERROR_PREFIX + e.getMessage(), e);
+        // TEMP-DIAG: print the cause chain so CI shows the root cause of wrapped receiver errors.
+        StringBuilder chain = new StringBuilder();
+        for (Throwable t = e; t != null; t = t.getCause()) {
+            chain.append(t.getClass().getName()).append(": ").append(t.getMessage()).append(" <- ");
+        }
+        // The Azure SDK can wrap the real ServiceBusException (e.g. entity not found) in a generic runtime
+        // exception once the receiver terminates. Surface the underlying ASB error when there is one.
+        ServiceBusException asbException = findServiceBusException(e);
+        if (asbException != null) {
+            return fromASBException(asbException);
+        }
+        return fromJavaException(UNHANDLED_ERROR_PREFIX + e.getMessage() + " [TEMP-DIAG chain: " + chain + "]", e);
+    }
+
+    private static ServiceBusException findServiceBusException(Throwable throwable) {
+        int depth = 0;
+        for (Throwable t = throwable; t != null && depth < 10; t = t.getCause(), depth++) {
+            if (t instanceof ServiceBusException serviceBusException) {
+                return serviceBusException;
+            }
+        }
+        return null;
     }
     public static BError fromBError(BError error) {
         return fromBError(error.getMessage(), error.getCause());
