@@ -837,7 +837,7 @@ function updateSubscriptionWithInclusionParameters() returns error? {
 
 @test:Config {
     groups: ["asb_admin"],
-    dependsOn: [updateRuleWithInclusionParameters, updateQueueWithInclusionParameters, updateTopicWithInclusionParameters],
+    dependsOn: [createSubscriptionWithInclusionParameters, updateRuleWithInclusionParameters, updateQueueWithInclusionParameters, updateTopicWithInclusionParameters],
     enable: true
 }
 function deleteTopicAndQueue() returns error? {
@@ -1069,7 +1069,7 @@ function testRuleList() returns error? {
 
 @test:Config {
     groups: ["asb_admin"],
-    dependsOn: [testCreateRuleWithOptions, testMessageScheduling, updateQueueWithInclusionParameters, testInvalidConnectionString],
+    dependsOn: [testCreateRuleWithOptions, testMessageScheduling, createSubscriptionWithInclusionParameters, updateQueueWithInclusionParameters, testInvalidConnectionString],
     enable: true
 }
 function testDeleteRule() returns error? {
