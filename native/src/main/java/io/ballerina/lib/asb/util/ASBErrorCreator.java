@@ -18,7 +18,9 @@
 
 package io.ballerina.lib.asb.util;
 
+import com.azure.core.amqp.exception.AmqpException;
 import com.azure.core.exception.HttpResponseException;
+import com.azure.messaging.servicebus.ServiceBusErrorSource;
 import com.azure.messaging.servicebus.ServiceBusException;
 import io.ballerina.runtime.api.creators.ErrorCreator;
 import io.ballerina.runtime.api.utils.StringUtils;
@@ -61,6 +63,9 @@ public class ASBErrorCreator {
         for (Throwable t = throwable; t != null && depth < 10; t = t.getCause(), depth++) {
             if (t instanceof ServiceBusException serviceBusException) {
                 return serviceBusException;
+            }
+            if (t instanceof AmqpException amqpException) {
+                return new ServiceBusException(amqpException, ServiceBusErrorSource.RECEIVE);
             }
         }
         return null;

@@ -195,9 +195,26 @@ function testSendAndReceiveMessagePayloadFromQueueOperation() returns error? {
 }
 function testReceiveMessagePayloadFromDeadLetterQueueOperation() returns error? {
     log:printInfo("[[testReceiveMessagePayloadFromDeadLetterQueueOperation]]");
+    // The admin tests set a dead-letter forwarding target on the shared test queue, and Azure does not allow
+    // receiving from the dead-letter queue of an entity with auto-forwarding. Use a dedicated queue instead.
+    string dlqTestQueue = "dlq-queue-" + runSuffix;
+    Administrator adminClient = check new (connectionString);
+    _ = check adminClient->createQueue(dlqTestQueue);
+    ASBServiceSenderConfig dlqSenderConfig = {
+        connectionString: connectionString,
+        entityType: QUEUE,
+        topicOrQueueName: dlqTestQueue
+    };
+    ASBServiceReceiverConfig dlqReceiverConfig = {
+        connectionString: connectionString,
+        entityConfig: {
+            queueName: dlqTestQueue
+        },
+        receiveMode: PEEK_LOCK
+    };
     log:printInfo("Creating Asb message sender and receiver.");
-    MessageSender messageSender = check new (senderConfig);
-    MessageReceiver messageReceiver = check new (receiverConfig);
+    MessageSender messageSender = check new (dlqSenderConfig);
+    MessageReceiver messageReceiver = check new (dlqReceiverConfig);
 
     log:printInfo("Sending via Asb sender client.");
     check messageSender->send(message1);
@@ -234,6 +251,8 @@ function testReceiveMessagePayloadFromDeadLetterQueueOperation() returns error? 
 
     log:printInfo("Closing Asb receiver client.");
     check messageReceiver->close();
+
+    check adminClient->deleteQueue(dlqTestQueue);
 }
 
 @test:Config {
