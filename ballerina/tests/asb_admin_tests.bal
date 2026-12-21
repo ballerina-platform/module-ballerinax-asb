@@ -902,11 +902,6 @@ function testUpdateSubscription() returns error? {
     log:printInfo("Initializing Asb admin client.");
     Administrator adminClient = check new (connectionString);
     SubscriptionProperties? subscriptionProp = check adminClient->updateSubscription(testTopic1, testSubscription1, updateSubConfig);
-    // DIAGNOSTIC-START
-    log:printInfo("DIAG update returned: " + subscriptionProp.toString());
-    SubscriptionProperties? diagRefetched = check adminClient->getSubscription(testTopic1, testSubscription1);
-    log:printInfo("DIAG refetched after update: " + diagRefetched.toString());
-    // DIAGNOSTIC-END
     if subscriptionProp is SubscriptionProperties {
         test:assertEquals(subscriptionProp.subscriptionName, testSubscription1, msg = "Subscription creation failed. wrong name");
         test:assertEquals(subscriptionProp.topicName, testTopic1, msg = "Subscription creation failed. wrong topic");
@@ -1171,28 +1166,3 @@ function cleanUpTestEntities() returns error? {
         }
     }
 }
-
-// DIAGNOSTIC-START
-@test:Config {
-    groups: ["asb_admin"],
-    dependsOn: [testCreateSubscription],
-    enable: true
-}
-function diagSubscriptionTtlUpdate() returns error? {
-    Administrator adminClient = check new (connectionString);
-    string subName = "diag-sub";
-    _ = check adminClient->createSubscription(testTopic1, subName);
-    Duration exact = {seconds: 70000, nanoseconds: 0};
-    string[] results = [];
-    SubscriptionProperties|Error? r1 = adminClient->updateSubscription(testTopic1, subName, defaultMessageTimeToLive = exact);
-    results.push("ttl-only exact: " + (r1 is Error ? r1.message() : (r1 is SubscriptionProperties ? r1.defaultMessageTimeToLive.toString() : "nil")));
-    SubscriptionProperties|Error? r2 = adminClient->updateSubscription(testTopic1, subName, defaultMessageTimeToLive = ttl);
-    results.push("ttl-only with nanos: " + (r2 is Error ? r2.message() : (r2 is SubscriptionProperties ? r2.defaultMessageTimeToLive.toString() : "nil")));
-    SubscriptionProperties|Error? r3 = adminClient->updateSubscription(testTopic1, subName, defaultMessageTimeToLive = exact, forwardTo = testQueue1);
-    results.push("ttl+forwardTo: " + (r3 is Error ? r3.message() : (r3 is SubscriptionProperties ? r3.defaultMessageTimeToLive.toString() : "nil")));
-    SubscriptionProperties|Error? r4 = adminClient->updateSubscription(testTopic1, subName, maxDeliveryCount = 7);
-    results.push("maxDeliveryCount only: " + (r4 is Error ? r4.message() : (r4 is SubscriptionProperties ? r4.maxDeliveryCount.toString() + " ttl=" + r4.defaultMessageTimeToLive.toString() : "nil")));
-    check adminClient->deleteSubscription(testTopic1, subName);
-    log:printInfo("DIAG TTL experiment: " + results.toString());
-}
-// DIAGNOSTIC-END

@@ -339,18 +339,9 @@ public class Administrator {
             try {
                 SubscriptionProperties subscriptionProps = clientEp.getSubscription(topicName.toString(),
                         subscriptionName.toString());
-                // TEMP-DIAG
-                String diagBefore = String.valueOf(subscriptionProps.getDefaultMessageTimeToLive());
-                SubscriptionProperties toUpdate = ASBUtils.getUpdatedSubscriptionPropertiesFromBObject(
-                        subscriptionProperties, subscriptionProps);
-                String diagSent = String.valueOf(toUpdate.getDefaultMessageTimeToLive());
-                SubscriptionProperties updatedSubscriptionProps = clientEp.updateSubscription(toUpdate);
-                String diagReturned = String.valueOf(updatedSubscriptionProps.getDefaultMessageTimeToLive());
-                if (!diagSent.equals(diagReturned)) {
-                    return ErrorCreator.fromUnhandledException(new RuntimeException("DIAG-JAVA ttl before="
-                            + diagBefore + " sent=" + diagSent + " returned=" + diagReturned + " configKeys="
-                            + subscriptionProperties.getKeys()));
-                }
+                SubscriptionProperties updatedSubscriptionProps = clientEp.updateSubscription(
+                        ASBUtils.getUpdatedSubscriptionPropertiesFromBObject(
+                                subscriptionProperties, subscriptionProps));
                 return constructSubscriptionCreatedRecord(updatedSubscriptionProps);
             } catch (BError e) {
                 return ErrorCreator.fromBError(e);

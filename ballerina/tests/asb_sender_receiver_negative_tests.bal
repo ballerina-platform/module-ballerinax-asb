@@ -230,13 +230,6 @@ function testReceiveFromInvalidQueue() returns error? {
     log:printInfo("Sending payloads via ASB sender");
     Message|error? e = messageReceiver->receive(5);
     test:assertTrue(e is error, msg = "Unexpected response received");
-    // DIAGNOSTIC-START
-    if e is error {
-        error? diagCause = e.cause();
-        log:printInfo("DIAG invalid queue error message: " + e.message() + " detail: " + e.detail().toString()
-            + " cause: " + (diagCause is error ? diagCause.message() : "none"));
-    }
-    // DIAGNOSTIC-END
     test:assertEquals((<Error>e).message(), "ASB Error: MESSAGING_ENTITY_NOT_FOUND");
 
     log:printInfo("Closing Asb receiver client.");

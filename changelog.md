@@ -15,6 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Upgrade Jackson to 2.18.11 and proton-j to 0.35.0 to address CVE-2026-89407, CVE-2026-89425, CVE-2026-91776, CVE-2026-91777 and CVE-2026-66274.
 
+- Report the underlying `ASB Error: MESSAGING_ENTITY_NOT_FOUND` when receiving from a non-existent queue or subscription, instead of the generic "receiver client is terminated" error.
+
 ### Changed
 
 - [Improve ASB administrator client to return errors with specific details](https://github.com/ballerina-platform/ballerina-library/issues/8727)
