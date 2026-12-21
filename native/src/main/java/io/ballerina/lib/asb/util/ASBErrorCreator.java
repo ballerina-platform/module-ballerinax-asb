@@ -18,7 +18,9 @@
 
 package io.ballerina.lib.asb.util;
 
+import com.azure.core.amqp.exception.AmqpException;
 import com.azure.core.exception.HttpResponseException;
+import com.azure.messaging.servicebus.ServiceBusErrorSource;
 import com.azure.messaging.servicebus.ServiceBusException;
 import io.ballerina.runtime.api.creators.ErrorCreator;
 import io.ballerina.runtime.api.utils.StringUtils;
@@ -42,7 +44,26 @@ public class ASBErrorCreator {
                 ErrorCreator.createError(e.fillInStackTrace()));
     }
     public static BError fromUnhandledException(Exception e) {
+        // The Azure SDK can wrap the real ServiceBusException (e.g. entity not found) in a generic runtime
+        // exception once the receiver terminates. Surface the underlying ASB error when there is one.
+        ServiceBusException asbException = findServiceBusException(e);
+        if (asbException != null) {
+            return fromASBException(asbException);
+        }
         return fromJavaException(UNHANDLED_ERROR_PREFIX + e.getMessage(), e);
+    }
+
+    private static ServiceBusException findServiceBusException(Throwable throwable) {
+        int depth = 0;
+        for (Throwable t = throwable; t != null && depth < 10; t = t.getCause(), depth++) {
+            if (t instanceof ServiceBusException serviceBusException) {
+                return serviceBusException;
+            }
+            if (t instanceof AmqpException amqpException) {
+                return new ServiceBusException(amqpException, ServiceBusErrorSource.RECEIVE);
+            }
+        }
+        return null;
     }
     public static BError fromBError(BError error) {
         return fromBError(error.getMessage(), error.getCause());
